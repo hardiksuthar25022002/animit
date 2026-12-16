@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 
 	"animit/backend/internal/auth"
 	"animit/backend/internal/config"
@@ -26,18 +26,30 @@ const rememberTTL = 30 * 24 * time.Hour
 type Handler struct {
 	cfg          config.Config
 	users        *store.Users
+	roles        *store.Roles
+	permissions  *store.Permissions
 	tokens       *auth.Tokens
-	pool         *pgxpool.Pool
+	db           *gorm.DB
 	logger       *slog.Logger
 	loginLimiter *loginLimiter
 }
 
-func NewHandler(cfg config.Config, users *store.Users, tokens *auth.Tokens, pool *pgxpool.Pool, logger *slog.Logger) *Handler {
+func NewHandler(
+	cfg config.Config,
+	users *store.Users,
+	roles *store.Roles,
+	permissions *store.Permissions,
+	tokens *auth.Tokens,
+	db *gorm.DB,
+	logger *slog.Logger,
+) *Handler {
 	return &Handler{
 		cfg:          cfg,
 		users:        users,
+		roles:        roles,
+		permissions:  permissions,
 		tokens:       tokens,
-		pool:         pool,
+		db:           db,
 		logger:       logger,
 		loginLimiter: newLoginLimiter(10, time.Minute),
 	}
@@ -86,6 +98,11 @@ func (h *Handler) Login(c *gin.Context) {
 		return
 	}
 
+	if !user.IsActive {
+		fail(c, http.StatusForbidden, "account_disabled", "Your account has been deactivated. Contact an administrator.")
+		return
+	}
+
 	ttl := h.cfg.TokenTTL
 	if req.Remember && rememberTTL > ttl {
 		ttl = rememberTTL
@@ -121,7 +138,12 @@ func (h *Handler) Health(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 	defer cancel()
 
-	if err := h.pool.Ping(ctx); err != nil {
+	sqlDB, err := h.db.DB()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "degraded", "database": "down"})
+		return
+	}
+	if err := sqlDB.PingContext(ctx); err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "degraded", "database": "down"})
 		return
 	}
@@ -129,7 +151,8 @@ func (h *Handler) Health(c *gin.Context) {
 }
 
 // RequireAuth validates the session cookie (or a Bearer token) and loads the
-// user on every request, so deleted accounts lose access immediately.
+// user, role and permissions on every request, so deleted, deactivated or
+// re-roled accounts take effect immediately.
 func (h *Handler) RequireAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		raw := ""
@@ -161,8 +184,50 @@ func (h *Handler) RequireAuth() gin.HandlerFunc {
 			return
 		}
 
+		if !user.IsActive {
+			h.clearSessionCookie(c)
+			fail(c, http.StatusForbidden, "account_disabled", "Your account has been deactivated. Contact an administrator.")
+			return
+		}
+
 		c.Set("user", user)
 		c.Next()
+	}
+}
+
+// RequirePermission must run after RequireAuth. Administrators implicitly have
+// every permission.
+func (h *Handler) RequirePermission(code string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user, ok := currentUser(c)
+		if !ok {
+			fail(c, http.StatusUnauthorized, "unauthorized", "You are not signed in.")
+			return
+		}
+		if !store.HasPermission(user, code) {
+			fail(c, http.StatusForbidden, "forbidden", "You do not have permission to perform this action.")
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireAnyPermission allows the request when the user has at least one of
+// the supplied permissions.
+func (h *Handler) RequireAnyPermission(codes ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user, ok := currentUser(c)
+		if !ok {
+			fail(c, http.StatusUnauthorized, "unauthorized", "You are not signed in.")
+			return
+		}
+		for _, code := range codes {
+			if store.HasPermission(user, code) {
+				c.Next()
+				return
+			}
+		}
+		fail(c, http.StatusForbidden, "forbidden", "You do not have permission to perform this action.")
 	}
 }
 

@@ -30,26 +30,37 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.Connect(ctx, cfg.DatabaseURL)
+	db, err := database.Connect(cfg.DatabaseURL, logger)
 	if err != nil {
 		logger.Error("connect database", "error", err)
 		os.Exit(1)
 	}
-	defer pool.Close()
+	sqlDB, err := db.DB()
+	if err != nil {
+		logger.Error("get database handle", "error", err)
+		os.Exit(1)
+	}
+	defer sqlDB.Close()
 
-	if err := database.Migrate(ctx, pool, logger); err != nil {
-		logger.Error("run migrations", "error", err)
+	if err := database.Migrate(db, logger); err != nil {
+		logger.Error("auto migrate", "error", err)
+		os.Exit(1)
+	}
+	if err := seed.EnsureRBACDefaults(ctx, db, logger); err != nil {
+		logger.Error("seed RBAC defaults", "error", err)
 		os.Exit(1)
 	}
 
-	users := store.NewUsers(pool)
-	if err := seed.EnsureAdmin(ctx, users, cfg.AdminEmail, cfg.AdminName, cfg.AdminPassword, logger); err != nil {
+	users := store.NewUsers(db)
+	roles := store.NewRoles(db)
+	permissions := store.NewPermissions(db)
+	if err := seed.EnsureAdmin(ctx, users, roles, cfg.AdminEmail, cfg.AdminName, cfg.AdminPassword, logger); err != nil {
 		logger.Error("seed admin user", "error", err)
 		os.Exit(1)
 	}
 
 	tokens := auth.NewTokens(cfg.JWTSecret)
-	router := httpapi.NewRouter(cfg, users, tokens, pool, logger)
+	router := httpapi.NewRouter(cfg, users, roles, permissions, tokens, db, logger)
 	server := httpapi.Server(cfg.Addr, router)
 
 	go func() {

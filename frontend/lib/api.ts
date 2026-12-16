@@ -1,8 +1,61 @@
+export type RoleRef = {
+  id: string;
+  name: string;
+  slug: string;
+  isSystem: boolean;
+};
+
 export type User = {
   id: string;
   email: string;
   name: string;
+  role: RoleRef;
+  permissions: string[];
+  directPermissions: string[];
+  isActive: boolean;
   createdAt: string;
+  updatedAt: string;
+};
+
+export type Role = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  isSystem: boolean;
+  permissions: string[];
+  userCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Permission = {
+  code: string;
+  description: string;
+};
+
+export type CreateUserInput = {
+  name: string;
+  email: string;
+  password: string;
+  roleId: string;
+  isActive: boolean;
+  directPermissions?: string[];
+};
+
+export type UpdateUserInput = {
+  name?: string;
+  email?: string;
+  password?: string;
+  roleId?: string;
+  isActive?: boolean;
+  directPermissions?: string[];
+};
+
+export type RoleInput = {
+  name: string;
+  description: string;
+  permissions: string[];
 };
 
 export type ApiErrorBody = {
@@ -50,33 +103,94 @@ export async function parseApiError(response: Response): Promise<ApiError> {
   );
 }
 
-export async function login(input: {
-  email: string;
-  password: string;
-  remember: boolean;
-}): Promise<User> {
-  const response = await fetch("/api/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(path, {
+    ...init,
+    headers,
     credentials: "include",
-    body: JSON.stringify(input),
   });
 
   if (!response.ok) {
     throw await parseApiError(response);
   }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
 
-  const data = (await response.json()) as { user: User };
+export async function login(input: {
+  email: string;
+  password: string;
+  remember: boolean;
+}): Promise<User> {
+  const data = await apiRequest<{ user: User }>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
   return data.user;
 }
 
 export async function logout(): Promise<void> {
-  const response = await fetch("/api/auth/logout", {
-    method: "POST",
-    credentials: "include",
-  });
+  await apiRequest<void>("/api/auth/logout", { method: "POST" });
+}
 
-  if (!response.ok && response.status !== 204) {
-    throw await parseApiError(response);
-  }
+export async function listUsers(): Promise<User[]> {
+  const data = await apiRequest<{ users: User[] }>("/api/users");
+  return data.users;
+}
+
+export async function createUser(input: CreateUserInput): Promise<User> {
+  const data = await apiRequest<{ user: User }>("/api/users", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return data.user;
+}
+
+export async function updateUser(id: string, input: UpdateUserInput): Promise<User> {
+  const data = await apiRequest<{ user: User }>(`/api/users/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return data.user;
+}
+
+export async function deleteUser(id: string): Promise<void> {
+  await apiRequest<void>(`/api/users/${id}`, { method: "DELETE" });
+}
+
+export async function listRoles(): Promise<Role[]> {
+  const data = await apiRequest<{ roles: Role[] }>("/api/roles");
+  return data.roles;
+}
+
+export async function createRole(input: RoleInput): Promise<Role> {
+  const data = await apiRequest<{ role: Role }>("/api/roles", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return data.role;
+}
+
+export async function updateRole(id: string, input: RoleInput): Promise<Role> {
+  const data = await apiRequest<{ role: Role }>(`/api/roles/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return data.role;
+}
+
+export async function deleteRole(id: string): Promise<void> {
+  await apiRequest<void>(`/api/roles/${id}`, { method: "DELETE" });
+}
+
+export async function listPermissions(): Promise<Permission[]> {
+  const data = await apiRequest<{ permissions: Permission[] }>("/api/permissions");
+  return data.permissions;
 }

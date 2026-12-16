@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation";
-import { CalendarDays, Fingerprint, Mail, UserRound } from "lucide-react";
+import { CalendarDays, Fingerprint, Mail, Shield, UserRound } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -34,7 +35,7 @@ export default async function AccountPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Account</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
-          Read-only profile information provisioned by the API.
+          Your profile is managed by an administrator from User management.
         </p>
       </div>
 
@@ -42,7 +43,7 @@ export default async function AccountPage() {
         <CardHeader>
           <CardTitle>Profile</CardTitle>
           <CardDescription>
-            This application has no registration page. Accounts are seeded by the backend.
+            Administrators can update your profile from User management. There is no public registration page.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-6">
@@ -86,6 +87,15 @@ export default async function AccountPage() {
                 Member since
               </dt>
               <dd className="font-medium">{memberSince}</dd>
+            </div>
+            <div className="rounded-lg border p-4">
+              <dt className="mb-1 flex items-center gap-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                <Shield className="size-3.5" aria-hidden="true" />
+                Role
+              </dt>
+              <dd className="font-medium">
+                <Badge variant="outline">{user.role.name}</Badge>
+              </dd>
             </div>
           </dl>
         </CardContent>

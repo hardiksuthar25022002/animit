@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   KeyRound,
   Mail,
+  Shield,
   ShieldCheck,
   UserRound,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -18,6 +20,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 import { getCurrentUser } from "@/lib/session";
 
 function initials(name: string) {
@@ -96,9 +99,33 @@ export default async function DashboardPage() {
           <Card>
             <CardHeader>
               <CardTitle>Quick links</CardTitle>
-              <CardDescription>Jump to your account and security settings.</CardDescription>
+              <CardDescription>Jump to your account, security and administration tools.</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-2">
+              {hasPermission(user, PERMISSIONS.USERS_VIEW) ? (
+                <Link
+                  href="/dashboard/users"
+                  className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  <span className="flex items-center gap-2">
+                    <Users className="size-4 text-muted-foreground" aria-hidden="true" />
+                    User management
+                  </span>
+                  <ArrowRight className="size-4 text-muted-foreground" aria-hidden="true" />
+                </Link>
+              ) : null}
+              {hasPermission(user, PERMISSIONS.ROLES_VIEW) ? (
+                <Link
+                  href="/dashboard/roles"
+                  className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  <span className="flex items-center gap-2">
+                    <Shield className="size-4 text-muted-foreground" aria-hidden="true" />
+                    Role management
+                  </span>
+                  <ArrowRight className="size-4 text-muted-foreground" aria-hidden="true" />
+                </Link>
+              ) : null}
               <Link
                 href="/dashboard/account"
                 className="flex items-center justify-between rounded-lg border px-3 py-2.5 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
