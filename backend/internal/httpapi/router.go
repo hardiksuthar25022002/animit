@@ -10,6 +10,7 @@ import (
 
 	"animit/backend/internal/auth"
 	"animit/backend/internal/config"
+	"animit/backend/internal/mail"
 	"animit/backend/internal/store"
 )
 
@@ -19,6 +20,8 @@ func NewRouter(
 	roles *store.Roles,
 	permissions *store.Permissions,
 	tokens *auth.Tokens,
+	resetOTPs *store.PasswordReset,
+	mailer *mail.Mailer,
 	db *gorm.DB,
 	logger *slog.Logger,
 ) *gin.Engine {
@@ -26,7 +29,7 @@ func NewRouter(
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	handler := NewHandler(cfg, users, roles, permissions, tokens, db, logger)
+	handler := NewHandler(cfg, users, roles, permissions, tokens, resetOTPs, mailer, db, logger)
 
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -44,10 +47,22 @@ func NewRouter(
 			authGroup.POST("/login", handler.rateLimitLogin(), handler.Login)
 			authGroup.POST("/logout", handler.Logout)
 			authGroup.GET("/me", handler.RequireAuth(), handler.Me)
+			authGroup.POST("/forgot-password",
+				rateLimit(handler.forgotLimiter, "Too many password reset requests. Please try again shortly."),
+				handler.ForgotPassword,
+			)
+			authGroup.POST("/reset-password",
+				rateLimit(handler.resetLimiter, "Too many password reset attempts. Please try again shortly."),
+				handler.ResetPassword,
+			)
+			authGroup.POST("/change-password",
+				handler.RequireAuth(),
+				handler.ChangePassword,
+			)
 		}
 
 		protected := api.Group("")
-		protected.Use(handler.RequireAuth())
+		protected.Use(handler.RequireAuth(), handler.RequirePasswordChanged())
 		{
 			protected.GET("/permissions",
 				handler.RequireAnyPermission(

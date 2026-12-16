@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+
+	"animit/backend/internal/mail"
 )
 
 // Config holds every runtime setting the API needs.
@@ -21,10 +23,13 @@ type Config struct {
 	CookieName     string
 	CookieSecure   bool
 	AllowedOrigins []string
+	AppURL         string
 
 	AdminEmail    string
 	AdminPassword string
 	AdminName     string
+
+	SMTP mail.Config
 }
 
 // Load reads configuration from the environment. A local .env file is loaded
@@ -57,6 +62,11 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("invalid COOKIE_SECURE: %w", err)
 	}
 
+	smtpPort, err := strconv.Atoi(getEnv("SMTP_PORT", "587"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid SMTP_PORT: %w", err)
+	}
+
 	cfg := Config{
 		Env:            env,
 		Addr:           getEnv("API_ADDR", ":8080"),
@@ -66,9 +76,19 @@ func Load() (Config, error) {
 		CookieName:     getEnv("COOKIE_NAME", "animit_session"),
 		CookieSecure:   secure,
 		AllowedOrigins: splitCSV(getEnv("ALLOWED_ORIGINS", "http://localhost:3000")),
+		AppURL:         strings.TrimRight(getEnv("APP_URL", "http://localhost:3000"), "/"),
 		AdminEmail:     strings.ToLower(getEnv("ADMIN_EMAIL", "admin@animit.dev")),
 		AdminPassword:  getEnv("ADMIN_PASSWORD", "admin12345"),
 		AdminName:      getEnv("ADMIN_NAME", "Animit Admin"),
+		SMTP: mail.Config{
+			Host:     strings.TrimSpace(os.Getenv("SMTP_HOST")),
+			Port:     smtpPort,
+			Username: os.Getenv("SMTP_USERNAME"),
+			Password: os.Getenv("SMTP_PASSWORD"),
+			From:     getEnv("SMTP_FROM", ""),
+			FromName: getEnv("SMTP_FROM_NAME", "Animit"),
+			TLS:      getEnv("SMTP_TLS", "starttls"),
+		},
 	}
 
 	if cfg.AdminEmail == "" || cfg.AdminPassword == "" {

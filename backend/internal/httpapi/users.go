@@ -132,21 +132,23 @@ func (h *Handler) validatePermissionCodes(c *gin.Context, codes []string) bool {
 }
 
 type createUserRequest struct {
-	Name              string   `json:"name"`
-	Email             string   `json:"email"`
-	Password          string   `json:"password"`
-	RoleID            string   `json:"roleId"`
-	IsActive          *bool    `json:"isActive"`
-	DirectPermissions []string `json:"directPermissions"`
+	Name               string   `json:"name"`
+	Email              string   `json:"email"`
+	Password           string   `json:"password"`
+	RoleID             string   `json:"roleId"`
+	IsActive           *bool    `json:"isActive"`
+	MustChangePassword *bool    `json:"mustChangePassword"`
+	DirectPermissions  []string `json:"directPermissions"`
 }
 
 type updateUserRequest struct {
-	Name              *string   `json:"name"`
-	Email             *string   `json:"email"`
-	Password          *string   `json:"password"`
-	RoleID            *string   `json:"roleId"`
-	IsActive          *bool     `json:"isActive"`
-	DirectPermissions *[]string `json:"directPermissions"`
+	Name               *string   `json:"name"`
+	Email              *string   `json:"email"`
+	Password           *string   `json:"password"`
+	RoleID             *string   `json:"roleId"`
+	IsActive           *bool     `json:"isActive"`
+	MustChangePassword *bool     `json:"mustChangePassword"`
+	DirectPermissions  *[]string `json:"directPermissions"`
 }
 
 func (h *Handler) ListUsers(c *gin.Context) {
@@ -222,14 +224,20 @@ func (h *Handler) CreateUser(c *gin.Context) {
 	if req.IsActive != nil {
 		active = *req.IsActive
 	}
+	// Newly invited users must replace the temporary password on first sign-in.
+	mustChangePassword := true
+	if req.MustChangePassword != nil {
+		mustChangePassword = *req.MustChangePassword
+	}
 
 	user, err := h.users.Create(c.Request.Context(), store.CreateUserParams{
-		Name:              name,
-		Email:             email,
-		PasswordHash:      string(hash),
-		RoleID:            req.RoleID,
-		IsActive:          active,
-		DirectPermissions: directPermissions,
+		Name:               name,
+		Email:              email,
+		PasswordHash:       string(hash),
+		RoleID:             req.RoleID,
+		IsActive:           active,
+		MustChangePassword: mustChangePassword,
+		DirectPermissions:  directPermissions,
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {
@@ -241,6 +249,7 @@ func (h *Handler) CreateUser(c *gin.Context) {
 		return
 	}
 
+	h.sendWelcomeEmail(user)
 	c.JSON(http.StatusCreated, gin.H{"user": user})
 }
 
@@ -323,6 +332,14 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 		active = *req.IsActive
 	}
 
+	mustChangePassword := target.MustChangePassword
+	if req.MustChangePassword != nil {
+		mustChangePassword = *req.MustChangePassword
+	}
+	if req.Password != nil && *req.Password != "" && target.ID != actor.ID {
+		mustChangePassword = true
+	}
+
 	var directPermissions *[]string
 	if req.DirectPermissions != nil {
 		normalized := normalizePermissionCodes(*req.DirectPermissions)
@@ -373,12 +390,13 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 	}
 
 	updated, err := h.users.Update(ctx, target.ID, store.UpdateUserParams{
-		Name:              name,
-		Email:             email,
-		RoleID:            role.ID,
-		IsActive:          active,
-		PasswordHash:      passwordHash,
-		DirectPermissions: directPermissions,
+		Name:               name,
+		Email:              email,
+		RoleID:             role.ID,
+		IsActive:           active,
+		MustChangePassword: mustChangePassword,
+		PasswordHash:       passwordHash,
+		DirectPermissions:  directPermissions,
 	})
 	if err != nil {
 		if store.IsUniqueViolation(err) {

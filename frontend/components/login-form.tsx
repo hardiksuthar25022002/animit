@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   CircleAlert,
@@ -46,8 +47,8 @@ export function LoginForm({ nextPath = "/dashboard" }: { nextPath?: string }) {
     setError(null);
     setLoading(true);
     try {
-      await login({ email: normalizedEmail, password, remember });
-      router.replace(nextPath);
+      const user = await login({ email: normalizedEmail, password, remember });
+      router.replace(user.mustChangePassword ? "/change-password" : nextPath);
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {
@@ -95,7 +96,15 @@ export function LoginForm({ nextPath = "/dashboard" }: { nextPath?: string }) {
       </div>
 
       <div className="grid gap-2">
-        <Label htmlFor="password">Password</Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor="password">Password</Label>
+          <Link
+            href="/forgot-password"
+            className="text-xs font-medium text-primary underline-offset-4 hover:underline"
+          >
+            Forgot password?
+          </Link>
+        </div>
         <div className="relative">
           <LockKeyhole
             className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"

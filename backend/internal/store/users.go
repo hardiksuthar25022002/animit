@@ -39,34 +39,37 @@ type RoleRef struct {
 }
 
 type User struct {
-	ID                string    `json:"id"`
-	Email             string    `json:"email"`
-	Name              string    `json:"name"`
-	Role              RoleRef   `json:"role"`
-	Permissions       []string  `json:"permissions"`
-	DirectPermissions []string  `json:"directPermissions"`
-	IsActive          bool      `json:"isActive"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
-	PasswordHash      string    `json:"-"`
+	ID                 string    `json:"id"`
+	Email              string    `json:"email"`
+	Name               string    `json:"name"`
+	Role               RoleRef   `json:"role"`
+	Permissions        []string  `json:"permissions"`
+	DirectPermissions  []string  `json:"directPermissions"`
+	IsActive           bool      `json:"isActive"`
+	MustChangePassword bool      `json:"mustChangePassword"`
+	CreatedAt          time.Time `json:"createdAt"`
+	UpdatedAt          time.Time `json:"updatedAt"`
+	PasswordHash       string    `json:"-"`
 }
 
 type CreateUserParams struct {
-	Name              string
-	Email             string
-	PasswordHash      string
-	RoleID            string
-	IsActive          bool
-	DirectPermissions []string
+	Name               string
+	Email              string
+	PasswordHash       string
+	RoleID             string
+	IsActive           bool
+	MustChangePassword bool
+	DirectPermissions  []string
 }
 
 type UpdateUserParams struct {
-	Name              string
-	Email             string
-	RoleID            string
-	IsActive          bool
-	PasswordHash      *string   // nil keeps the current password
-	DirectPermissions *[]string // nil keeps the current direct permissions
+	Name               string
+	Email              string
+	RoleID             string
+	IsActive           bool
+	MustChangePassword bool
+	PasswordHash       *string   // nil keeps the current password
+	DirectPermissions  *[]string // nil keeps the current direct permissions
 }
 
 type Users struct {
@@ -140,12 +143,13 @@ func toUser(rec UserRecord, permissions, directPermissions []string) User {
 			Slug:     rec.Role.Slug,
 			IsSystem: rec.Role.IsSystem,
 		},
-		Permissions:       permissions,
-		DirectPermissions: directPermissions,
-		IsActive:          rec.IsActive,
-		CreatedAt:         rec.CreatedAt,
-		UpdatedAt:         rec.UpdatedAt,
-		PasswordHash:      rec.PasswordHash,
+		Permissions:        permissions,
+		DirectPermissions:  directPermissions,
+		IsActive:           rec.IsActive,
+		MustChangePassword: rec.MustChangePassword,
+		CreatedAt:          rec.CreatedAt,
+		UpdatedAt:          rec.UpdatedAt,
+		PasswordHash:       rec.PasswordHash,
 	}
 }
 
@@ -242,12 +246,13 @@ func (u *Users) Create(ctx context.Context, params CreateUserParams) (User, erro
 	var id string
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		rec := UserRecord{
-			ID:           uuid.NewString(),
-			Email:        params.Email,
-			Name:         params.Name,
-			PasswordHash: params.PasswordHash,
-			RoleID:       params.RoleID,
-			IsActive:     params.IsActive,
+			ID:                 uuid.NewString(),
+			Email:              params.Email,
+			Name:               params.Name,
+			PasswordHash:       params.PasswordHash,
+			RoleID:             params.RoleID,
+			IsActive:           params.IsActive,
+			MustChangePassword: params.MustChangePassword,
 		}
 		if err := tx.WithContext(ctx).Create(&rec).Error; err != nil {
 			return fmt.Errorf("create user: %w", err)
@@ -284,11 +289,12 @@ func (u *Users) Update(ctx context.Context, id string, params UpdateUserParams) 
 		}
 
 		updates := map[string]any{
-			"name":       params.Name,
-			"email":      params.Email,
-			"role_id":    params.RoleID,
-			"is_active":  params.IsActive,
-			"updated_at": time.Now(),
+			"name":                 params.Name,
+			"email":                params.Email,
+			"role_id":              params.RoleID,
+			"is_active":            params.IsActive,
+			"must_change_password": params.MustChangePassword,
+			"updated_at":           time.Now(),
 		}
 		if params.PasswordHash != nil {
 			updates["password_hash"] = *params.PasswordHash
@@ -325,6 +331,25 @@ func (u *Users) Update(ctx context.Context, id string, params UpdateUserParams) 
 	return u.ByID(ctx, id)
 }
 
+// SetPassword updates a user's password hash and first-login change flag.
+func (u *Users) SetPassword(ctx context.Context, id, passwordHash string, mustChange bool) error {
+	result := u.db.WithContext(ctx).
+		Model(&UserRecord{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"password_hash":        passwordHash,
+			"must_change_password": mustChange,
+			"updated_at":           time.Now(),
+		})
+	if result.Error != nil {
+		return fmt.Errorf("set password: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (u *Users) Delete(ctx context.Context, id string) error {
 	err := u.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var rec UserRecord
@@ -333,6 +358,10 @@ func (u *Users) Delete(ctx context.Context, id string) error {
 				return ErrNotFound
 			}
 			return fmt.Errorf("find user for delete: %w", err)
+		}
+		if err := tx.WithContext(ctx).Where("user_id = ?", id).
+			Delete(&PasswordResetOTPRecord{}).Error; err != nil {
+			return fmt.Errorf("delete password reset codes: %w", err)
 		}
 		if err := tx.WithContext(ctx).Model(&rec).
 			Association("DirectPermissions").Clear(); err != nil {

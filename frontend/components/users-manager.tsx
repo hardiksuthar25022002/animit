@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CircleAlert,
@@ -11,8 +11,10 @@ import {
   Power,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 
+import { SortableTableHead, TablePagination } from "@/components/data-table";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +41,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -56,20 +65,40 @@ import {
   type User,
 } from "@/lib/api";
 import { permissionLabel } from "@/lib/permission-groups";
+import {
+  DEFAULT_PAGE_SIZE,
+  formatTableDate,
+  nextSort,
+  paginateRows,
+  sortRows,
+  timestampOf,
+  type SortAccessors,
+  type SortDirection,
+  type SortState,
+} from "@/lib/table";
 import { cn } from "@/lib/utils";
+
+type UserSortKey =
+  | "name"
+  | "role"
+  | "directPermissions"
+  | "status"
+  | "createdAt";
+
+const USER_SORT_ACCESSORS: SortAccessors<User, UserSortKey> = {
+  name: (user) => user.name,
+  role: (user) => user.role.name,
+  directPermissions: (user) =>
+    user.directPermissions.map((code) => permissionLabel(code)).join(", "),
+  status: (user) => user.isActive,
+  createdAt: (user) => timestampOf(user.createdAt),
+};
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  }).format(new Date(value));
 }
 
 function errorMessage(error: unknown, fallback: string) {
@@ -98,6 +127,16 @@ export function UsersManager({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "active" | "inactive" | "pending"
+  >("all");
+  const [sort, setSort] = useState<SortState<UserSortKey>>({
+    key: "createdAt",
+    direction: "desc",
+  });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
@@ -171,19 +210,63 @@ export function UsersManager({
   }
 
   const query = search.trim().toLowerCase();
-  const filtered = users.filter((user) => {
-    if (!query) return true;
-    return (
-      user.name.toLowerCase().includes(query) ||
-      user.email.toLowerCase().includes(query) ||
-      user.role.name.toLowerCase().includes(query) ||
-      user.directPermissions.some(
-        (code) =>
-          code.toLowerCase().includes(query) ||
-          permissionLabel(code).toLowerCase().includes(query),
-      )
-    );
-  });
+  const filtered = useMemo(() => {
+    return users.filter((user) => {
+      if (roleFilter !== "all" && user.role.id !== roleFilter) return false;
+      if (statusFilter === "active" && !user.isActive) return false;
+      if (statusFilter === "inactive" && user.isActive) return false;
+      if (statusFilter === "pending" && !user.mustChangePassword) return false;
+
+      if (!query) return true;
+      return (
+        user.name.toLowerCase().includes(query) ||
+        user.email.toLowerCase().includes(query) ||
+        user.role.name.toLowerCase().includes(query) ||
+        user.directPermissions.some(
+          (code) =>
+            code.toLowerCase().includes(query) ||
+            permissionLabel(code).toLowerCase().includes(query),
+        )
+      );
+    });
+  }, [users, query, roleFilter, statusFilter]);
+
+  const sorted = useMemo(
+    () => sortRows(filtered, sort, USER_SORT_ACCESSORS),
+    [filtered, sort],
+  );
+  const pagination = paginateRows(sorted, page, pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, roleFilter, statusFilter, sort, pageSize]);
+
+  useEffect(() => {
+    setPage((current) => Math.min(current, pagination.totalPages));
+  }, [pagination.totalPages]);
+
+  function handleSort(key: UserSortKey, initialDirection: SortDirection = "asc") {
+    setSort((current) => nextSort(current, key, initialDirection));
+  }
+
+  function clearFilters() {
+    setSearch("");
+    setRoleFilter("all");
+    setStatusFilter("all");
+  }
+
+  const hasActiveFilters =
+    query !== "" || roleFilter !== "all" || statusFilter !== "all";
+  const roleItems = [
+    { label: "All roles", value: "all" },
+    ...roles.map((role) => ({ label: role.name, value: role.id })),
+  ];
+  const statusItems = [
+    { label: "All statuses", value: "all" },
+    { label: "Active", value: "active" },
+    { label: "Inactive", value: "inactive" },
+    { label: "Password change pending", value: "pending" },
+  ];
 
   return (
     <div className="grid gap-6">
@@ -201,7 +284,7 @@ export function UsersManager({
             disabled={assignableRoles.length === 0}
           >
             <Plus aria-hidden="true" />
-            Add user
+            Invite user
           </Button>
         ) : null}
       </div>
@@ -214,20 +297,77 @@ export function UsersManager({
       ) : null}
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full max-w-xs">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search users…"
-              aria-label="Search users"
-              className="h-9 pl-8"
-            />
+        <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative w-full sm:max-w-xs">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search users…"
+                aria-label="Search users"
+                className="h-9 pl-8"
+              />
+            </div>
+            <Select
+              items={roleItems}
+              value={roleFilter}
+              onValueChange={(value) =>
+                setRoleFilter(typeof value === "string" ? value : "all")
+              }
+            >
+              <SelectTrigger aria-label="Filter by role" className="h-9 w-full sm:w-40">
+                <SelectValue placeholder="All roles" />
+              </SelectTrigger>
+              <SelectContent>
+                {roleItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              items={statusItems}
+              value={statusFilter}
+              onValueChange={(value) => {
+                if (
+                  value === "all" ||
+                  value === "active" ||
+                  value === "inactive" ||
+                  value === "pending"
+                ) {
+                  setStatusFilter(value);
+                }
+              }}
+            >
+              <SelectTrigger aria-label="Filter by status" className="h-9 w-full sm:w-48">
+                <SelectValue placeholder="All statuses" />
+              </SelectTrigger>
+              <SelectContent>
+                {statusItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {hasActiveFilters ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearFilters}
+                className="h-9"
+              >
+                <X aria-hidden="true" />
+                Clear
+              </Button>
+            ) : null}
           </div>
           <span className="text-sm whitespace-nowrap text-muted-foreground">
             {filtered.length} of {users.length} user{users.length === 1 ? "" : "s"}
@@ -256,14 +396,45 @@ export function UsersManager({
               </Button>
             </div>
           ) : (
+            <>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="pl-4">User</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead className="hidden md:table-cell">Direct permissions</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="hidden sm:table-cell">Created</TableHead>
+                  <SortableTableHead
+                    label="User"
+                    sortKey="name"
+                    sort={sort}
+                    onSort={handleSort}
+                    className="pl-4"
+                  />
+                  <SortableTableHead
+                    label="Role"
+                    sortKey="role"
+                    sort={sort}
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Direct permissions"
+                    sortKey="directPermissions"
+                    sort={sort}
+                    onSort={handleSort}
+                    className="hidden md:table-cell"
+                  />
+                  <SortableTableHead
+                    label="Status"
+                    sortKey="status"
+                    sort={sort}
+                    onSort={handleSort}
+                    initialDirection="desc"
+                  />
+                  <SortableTableHead
+                    label="Created"
+                    sortKey="createdAt"
+                    sort={sort}
+                    onSort={handleSort}
+                    initialDirection="desc"
+                    className="hidden sm:table-cell"
+                  />
                   {canUpdate || canDelete ? (
                     <TableHead className="pr-4 text-right">Actions</TableHead>
                   ) : null}
@@ -276,11 +447,11 @@ export function UsersManager({
                       colSpan={canUpdate || canDelete ? 6 : 5}
                       className="h-24 text-center text-muted-foreground"
                     >
-                      No users match your search.
+                      No users match your filters.
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filtered.map((user) => {
+                  pagination.items.map((user) => {
                     const isSelf = user.id === currentUserId;
                     const manageable = canManageUser(user);
                     const showDropdown =
@@ -331,27 +502,37 @@ export function UsersManager({
                           )}
                         </TableCell>
                         <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              "gap-1.5",
-                              user.isActive
-                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                                : "bg-muted text-muted-foreground",
-                            )}
-                          >
-                            <span
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge
+                              variant="outline"
                               className={cn(
-                                "size-1.5 rounded-full",
-                                user.isActive ? "bg-emerald-500" : "bg-muted-foreground/60",
+                                "gap-1.5",
+                                user.isActive
+                                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                  : "bg-muted text-muted-foreground",
                               )}
-                              aria-hidden="true"
-                            />
-                            {user.isActive ? "Active" : "Inactive"}
-                          </Badge>
+                            >
+                              <span
+                                className={cn(
+                                  "size-1.5 rounded-full",
+                                  user.isActive ? "bg-emerald-500" : "bg-muted-foreground/60",
+                                )}
+                                aria-hidden="true"
+                              />
+                              {user.isActive ? "Active" : "Inactive"}
+                            </Badge>
+                            {user.mustChangePassword ? (
+                              <Badge
+                                variant="outline"
+                                className="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                              >
+                                Password change pending
+                              </Badge>
+                            ) : null}
+                          </div>
                         </TableCell>
                         <TableCell className="hidden text-sm text-muted-foreground sm:table-cell">
-                          {formatDate(user.createdAt)}
+                          {formatTableDate(user.createdAt)}
                         </TableCell>
                         {canUpdate || canDelete ? (
                           <TableCell className="pr-4 text-right">
@@ -418,6 +599,20 @@ export function UsersManager({
                 )}
               </TableBody>
             </Table>
+            {pagination.totalItems > 0 ? (
+              <TablePagination
+                page={pagination.page}
+                totalPages={pagination.totalPages}
+                pageSize={pagination.pageSize}
+                totalItems={pagination.totalItems}
+                startIndex={pagination.startIndex}
+                endIndex={pagination.endIndex}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+                itemLabel={`user${pagination.totalItems === 1 ? "" : "s"}`}
+              />
+            ) : null}
+            </>
           )}
         </CardContent>
       </Card>

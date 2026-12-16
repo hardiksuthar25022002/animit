@@ -54,7 +54,7 @@ Or use `make db-up`, `make api`, `make web` from the repo root.
 After signing in as an administrator, open **Users** and **Roles** in the sidebar.
 
 - **Roles** define a set of permissions. Two roles are seeded: `Administrator` (system role, full access, cannot be edited/deleted) and `Member` (no admin permissions).
-- **Users** can be created, edited, deactivated/reactivated and deleted. Accounts are never self-registered; admins provision them. Changing or resetting a password revokes the old credentials immediately.
+- **Users** can be invited/created, edited, deactivated/reactivated and deleted. Accounts are never self-registered; admins provision them with a temporary password. Newly invited users — and users whose password an admin resets — must choose a new password on their next sign-in before they can access the dashboard. Changing or resetting a password revokes the old credentials immediately.
 - **Direct permissions (scopes)** can be granted to an individual user in addition to their role. A user's effective permissions are the union of their role permissions and their direct permissions, and changes apply immediately to existing sessions.
 - **Permissions catalog**:
   - Users: `users.view`, `users.create`, `users.update`, `users.delete`
@@ -84,6 +84,9 @@ Base URL: `http://localhost:8080`
 | POST   | `/api/auth/login`     | —                       | `{ email, password, remember? }` → sets cookie  |
 | POST   | `/api/auth/logout`    | —                       | Clears the session cookie (204)                 |
 | GET    | `/api/auth/me`        | Cookie                  | Returns user with role and permissions          |
+| POST   | `/api/auth/forgot-password` | —                 | `{ email }` → emails a 6-digit OTP (generic response) |
+| POST   | `/api/auth/reset-password` | —                  | `{ email, otp, newPassword }` → resets password (204) |
+| POST   | `/api/auth/change-password` | Cookie             | `{ currentPassword, newPassword }` → clears forced change / updates password |
 | GET    | `/api/users`          | `users.view`            | List users with role and status                 |
 | POST   | `/api/users`          | `users.create`          | Create a user `{ name, email, password, roleId, isActive?, directPermissions? }` |
 | PATCH  | `/api/users/:id`      | `users.update`          | Update profile, role, active status, password or `directPermissions` |
@@ -95,6 +98,12 @@ Base URL: `http://localhost:8080`
 | GET    | `/api/permissions`    | `roles.view`, `roles.create`, `roles.update` or any `users.view/create/update` | Permission catalog |
 
 Errors use `{ "error": { "code": "...", "message": "..." } }`.
+
+### Forgot password & first-login password change
+
+- **Forgot password:** `/forgot-password` asks for an email address and sends a 6-digit OTP through SMTP. Codes expire after 10 minutes and allow at most 5 incorrect attempts; requesting a new code replaces the old one. The request is rate limited per IP and per email, and the response never reveals whether an account exists.
+- **Forced first-login change:** accounts created via `POST /api/users` (or the invited-user form) have `mustChangePassword: true` by default. Their session can only call `/api/auth/me`, `/api/auth/change-password` and `/api/auth/logout` until they set a new password, after which they are redirected to the dashboard.
+- **Change password API:** `POST /api/auth/change-password` requires the current password and a new password of at least 8 characters.
 
 ## Project layout
 
@@ -115,6 +124,8 @@ Errors use `{ "error": { "code": "...", "message": "..." } }`.
 └── frontend/
     ├── app/
     │   ├── page.tsx            # Login page (/)
+    │   ├── forgot-password/    # Email OTP password reset
+    │   ├── change-password/    # Forced first-login password change
     │   └── (app)/
     │       ├── layout.tsx      # Fixed sidebar/topbar shell, auth guard
     │       └── dashboard/      # Overview, Account, Security, Users, Roles
@@ -132,3 +143,11 @@ See `.env.example`. Key values:
 - `COOKIE_SECURE` — set `true` behind HTTPS in production
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` — seeded account (created only if missing)
 - `API_URL` — where Next.js proxies `/api/*` (default `http://localhost:8080`)
+- `SMTP_HOST` — SMTP server host; leave empty to disable email
+- `SMTP_PORT` — SMTP port, default `587`
+- `SMTP_USERNAME`, `SMTP_PASSWORD` — SMTP credentials (leave empty for unauthenticated local SMTP)
+- `SMTP_FROM`, `SMTP_FROM_NAME` — sender address and display name
+- `SMTP_TLS` — `starttls` (default), `tls` (implicit TLS, usually port 465) or `none`
+- `APP_URL` — public frontend URL used in email links (default `http://localhost:3000`)
+
+When SMTP is configured, creating a user through the API sends a best-effort welcome email with a link to the sign-in page, and forgot-password requests send OTP codes. SMTP failures are logged and never fail user creation. Password reset requires SMTP to be configured; otherwise `/api/auth/forgot-password` returns `503 email_unavailable`.

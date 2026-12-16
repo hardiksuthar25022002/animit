@@ -12,6 +12,9 @@ export default async function AppLayout({
   if (!user) {
     redirect("/");
   }
+  if (user.mustChangePassword) {
+    redirect("/change-password");
+  }
 
   return <AppShell user={user}>{children}</AppShell>;
 }

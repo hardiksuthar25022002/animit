@@ -94,6 +94,7 @@ export function UserForm({
   const [password, setPassword] = useState("");
   const [roleId, setRoleId] = useState("");
   const [isActive, setIsActive] = useState(true);
+  const [mustChangePassword, setMustChangePassword] = useState(true);
   const [directPermissions, setDirectPermissions] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -130,6 +131,7 @@ export function UserForm({
           setPassword("");
           setRoleId(target.role.id);
           setIsActive(target.isActive);
+          setMustChangePassword(Boolean(target.mustChangePassword));
           setDirectPermissions([...(target.directPermissions ?? [])]);
         } else {
           const assignable = assignableRolesFor(nextRoles, isAdmin, actorPermissions);
@@ -140,6 +142,7 @@ export function UserForm({
           setPassword("");
           setRoleId(defaultRole?.id ?? "");
           setIsActive(true);
+          setMustChangePassword(true);
           setDirectPermissions([]);
         }
       } catch (error) {
@@ -212,6 +215,7 @@ export function UserForm({
           email: normalizedEmail,
           roleId,
           isActive,
+          mustChangePassword,
           directPermissions,
           ...(password ? { password } : {}),
         });
@@ -222,6 +226,7 @@ export function UserForm({
           password,
           roleId,
           isActive,
+          mustChangePassword: true,
           directPermissions,
         });
       }
@@ -248,12 +253,12 @@ export function UserForm({
         </Button>
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">
-            {editing ? "Edit user" : "Add user"}
+            {editing ? "Edit user" : "Invite user"}
           </h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
             {editing
               ? "Update profile details, role or account status."
-              : "Create an account and assign a role. The user can sign in immediately."}
+              : "Create an account and assign a role. The user will be asked to change the temporary password on first sign-in."}
           </p>
         </div>
       </div>
@@ -348,7 +353,7 @@ export function UserForm({
 
               <div className="grid gap-2">
                 <Label htmlFor="user-password">
-                  {editing ? "New password (optional)" : "Password"}
+                  {editing ? "New password (optional)" : "Temporary password"}
                 </Label>
                 <Input
                   id="user-password"
@@ -364,6 +369,11 @@ export function UserForm({
                   disabled={saving}
                   className="h-9"
                 />
+                <p className="text-xs text-muted-foreground">
+                  {editing
+                    ? "Setting a new password for another user requires them to change it on next sign-in."
+                    : "Share this temporary password with the user. They must choose a new password when they first sign in."}
+                </p>
               </div>
 
               <div className="grid gap-2">
@@ -459,6 +469,23 @@ export function UserForm({
                 </Label>
               </div>
 
+              {editing && userId !== currentUserId ? (
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="user-must-change-password"
+                    checked={mustChangePassword}
+                    onCheckedChange={(checked) => setMustChangePassword(checked === true)}
+                    disabled={saving}
+                  />
+                  <Label
+                    htmlFor="user-must-change-password"
+                    className="cursor-pointer font-normal text-muted-foreground"
+                  >
+                    Require password change on next sign-in
+                  </Label>
+                </div>
+              ) : null}
+
               <div className="flex items-center justify-end gap-2 pt-2">
                 <Button
                   render={<Link href="/dashboard/users" />}
@@ -482,7 +509,7 @@ export function UserForm({
                   ) : editing ? (
                     "Save changes"
                   ) : (
-                    "Create user"
+                    "Invite user"
                   )}
                 </Button>
               </div>

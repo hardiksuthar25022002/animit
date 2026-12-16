@@ -13,6 +13,7 @@ export type User = {
   permissions: string[];
   directPermissions: string[];
   isActive: boolean;
+  mustChangePassword: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -40,6 +41,7 @@ export type CreateUserInput = {
   password: string;
   roleId: string;
   isActive: boolean;
+  mustChangePassword?: boolean;
   directPermissions?: string[];
 };
 
@@ -49,6 +51,7 @@ export type UpdateUserInput = {
   password?: string;
   roleId?: string;
   isActive?: boolean;
+  mustChangePassword?: boolean;
   directPermissions?: string[];
 };
 
@@ -138,6 +141,36 @@ export async function login(input: {
 
 export async function logout(): Promise<void> {
   await apiRequest<void>("/api/auth/logout", { method: "POST" });
+}
+
+export async function forgotPassword(email: string): Promise<string> {
+  const data = await apiRequest<{ message: string }>("/api/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+  return data.message;
+}
+
+export async function resetPassword(input: {
+  email: string;
+  otp: string;
+  newPassword: string;
+}): Promise<void> {
+  await apiRequest<void>("/api/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function changePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<User> {
+  const data = await apiRequest<{ user: User }>("/api/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return data.user;
 }
 
 export async function listUsers(): Promise<User[]> {

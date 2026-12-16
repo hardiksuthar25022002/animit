@@ -128,19 +128,23 @@ func (l *loginLimiter) cleanup() {
 	}
 }
 
-// rateLimitLogin protects the login endpoint from brute force attempts.
-func (h *Handler) rateLimitLogin() gin.HandlerFunc {
+// rateLimit applies a per-IP fixed-window limiter to a route.
+func rateLimit(limiter *loginLimiter, message string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		key := c.ClientIP()
-		if ok, retryAfter := h.loginLimiter.allow(key); !ok {
+		if ok, retryAfter := limiter.allow(c.ClientIP()); !ok {
 			seconds := int(retryAfter.Seconds())
 			if seconds < 1 {
 				seconds = 1
 			}
 			c.Header("Retry-After", strconv.Itoa(seconds))
-			fail(c, http.StatusTooManyRequests, "rate_limited", "Too many login attempts. Please try again shortly.")
+			fail(c, http.StatusTooManyRequests, "rate_limited", message)
 			return
 		}
 		c.Next()
 	}
+}
+
+// rateLimitLogin protects the login endpoint from brute force attempts.
+func (h *Handler) rateLimitLogin() gin.HandlerFunc {
+	return rateLimit(h.loginLimiter, "Too many login attempts. Please try again shortly.")
 }

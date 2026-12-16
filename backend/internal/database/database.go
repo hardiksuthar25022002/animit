@@ -62,6 +62,7 @@ func Migrate(db *gorm.DB, logger *slog.Logger) error {
 		&store.PermissionRecord{},
 		&store.RoleRecord{},
 		&store.UserRecord{},
+		&store.PasswordResetOTPRecord{},
 	); err != nil {
 		return fmt.Errorf("auto migrate: %w", err)
 	}

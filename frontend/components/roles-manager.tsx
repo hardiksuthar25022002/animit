@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CircleAlert,
@@ -12,8 +12,10 @@ import {
   Shield,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 
+import { SortableTableHead, TablePagination } from "@/components/data-table";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +37,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -49,16 +58,36 @@ import {
   type Role,
 } from "@/lib/api";
 import { permissionLabel } from "@/lib/permission-groups";
+import {
+  DEFAULT_PAGE_SIZE,
+  formatTableDate,
+  nextSort,
+  paginateRows,
+  sortRows,
+  timestampOf,
+  type SortAccessors,
+  type SortDirection,
+  type SortState,
+} from "@/lib/table";
+
+type RoleSortKey =
+  | "name"
+  | "description"
+  | "permissions"
+  | "users"
+  | "createdAt";
+
+const ROLE_SORT_ACCESSORS: SortAccessors<Role, RoleSortKey> = {
+  name: (role) => role.name,
+  description: (role) => role.description,
+  permissions: (role) =>
+    role.permissions.map((code) => permissionLabel(code)).join(", "),
+  users: (role) => role.userCount,
+  createdAt: (role) => timestampOf(role.createdAt),
+};
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("en-US", {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  }).format(new Date(value));
 }
 
 export function RolesManager({
@@ -75,6 +104,13 @@ export function RolesManager({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<"all" | "system" | "custom">("all");
+  const [sort, setSort] = useState<SortState<RoleSortKey>>({
+    key: "name",
+    direction: "asc",
+  });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const [deleteTarget, setDeleteTarget] = useState<Role | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -114,19 +150,54 @@ export function RolesManager({
   }
 
   const query = search.trim().toLowerCase();
-  const filtered = roles.filter((role) => {
-    if (!query) return true;
-    return (
-      role.name.toLowerCase().includes(query) ||
-      role.slug.toLowerCase().includes(query) ||
-      role.description.toLowerCase().includes(query) ||
-      role.permissions.some(
-        (code) =>
-          code.toLowerCase().includes(query) ||
-          permissionLabel(code).toLowerCase().includes(query),
-      )
-    );
-  });
+  const filtered = useMemo(() => {
+    return roles.filter((role) => {
+      if (typeFilter === "system" && !role.isSystem) return false;
+      if (typeFilter === "custom" && role.isSystem) return false;
+
+      if (!query) return true;
+      return (
+        role.name.toLowerCase().includes(query) ||
+        role.slug.toLowerCase().includes(query) ||
+        role.description.toLowerCase().includes(query) ||
+        role.permissions.some(
+          (code) =>
+            code.toLowerCase().includes(query) ||
+            permissionLabel(code).toLowerCase().includes(query),
+        )
+      );
+    });
+  }, [roles, query, typeFilter]);
+
+  const sorted = useMemo(
+    () => sortRows(filtered, sort, ROLE_SORT_ACCESSORS),
+    [filtered, sort],
+  );
+  const pagination = paginateRows(sorted, page, pageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, typeFilter, sort, pageSize]);
+
+  useEffect(() => {
+    setPage((current) => Math.min(current, pagination.totalPages));
+  }, [pagination.totalPages]);
+
+  function handleSort(key: RoleSortKey, initialDirection: SortDirection = "asc") {
+    setSort((current) => nextSort(current, key, initialDirection));
+  }
+
+  function clearFilters() {
+    setSearch("");
+    setTypeFilter("all");
+  }
+
+  const hasActiveFilters = query !== "" || typeFilter !== "all";
+  const typeItems = [
+    { label: "All types", value: "all" },
+    { label: "System", value: "system" },
+    { label: "Custom", value: "custom" },
+  ];
 
   return (
     <div className="grid gap-6">
@@ -146,20 +217,54 @@ export function RolesManager({
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full max-w-xs">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              type="search"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search roles…"
-              aria-label="Search roles"
-              className="h-9 pl-8"
-            />
+        <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative w-full sm:max-w-xs">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search roles…"
+                aria-label="Search roles"
+                className="h-9 pl-8"
+              />
+            </div>
+            <Select
+              items={typeItems}
+              value={typeFilter}
+              onValueChange={(value) => {
+                if (value === "all" || value === "system" || value === "custom") {
+                  setTypeFilter(value);
+                }
+              }}
+            >
+              <SelectTrigger aria-label="Filter by role type" className="h-9 w-full sm:w-40">
+                <SelectValue placeholder="All types" />
+              </SelectTrigger>
+              <SelectContent>
+                {typeItems.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {hasActiveFilters ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearFilters}
+                className="h-9"
+              >
+                <X aria-hidden="true" />
+                Clear
+              </Button>
+            ) : null}
           </div>
           <span className="text-sm whitespace-nowrap text-muted-foreground">
             {filtered.length} of {roles.length} role{roles.length === 1 ? "" : "s"}
@@ -188,14 +293,45 @@ export function RolesManager({
               </Button>
             </div>
           ) : (
+            <>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="pl-4">Role</TableHead>
-                  <TableHead className="hidden md:table-cell">Description</TableHead>
-                  <TableHead>Permissions</TableHead>
-                  <TableHead>Users</TableHead>
-                  <TableHead className="hidden lg:table-cell">Created</TableHead>
+                  <SortableTableHead
+                    label="Role"
+                    sortKey="name"
+                    sort={sort}
+                    onSort={handleSort}
+                    className="pl-4"
+                  />
+                  <SortableTableHead
+                    label="Description"
+                    sortKey="description"
+                    sort={sort}
+                    onSort={handleSort}
+                    className="hidden md:table-cell"
+                  />
+                  <SortableTableHead
+                    label="Permissions"
+                    sortKey="permissions"
+                    sort={sort}
+                    onSort={handleSort}
+                  />
+                  <SortableTableHead
+                    label="Users"
+                    sortKey="users"
+                    sort={sort}
+                    onSort={handleSort}
+                    initialDirection="desc"
+                  />
+                  <SortableTableHead
+                    label="Created"
+                    sortKey="createdAt"
+                    sort={sort}
+                    onSort={handleSort}
+                    initialDirection="desc"
+                    className="hidden lg:table-cell"
+                  />
                   {canUpdate || canDelete ? (
                     <TableHead className="pr-4 text-right">Actions</TableHead>
                   ) : null}
@@ -210,11 +346,11 @@ export function RolesManager({
                     >
                       {roles.length === 0
                         ? "No roles yet. Create a role to start assigning permissions."
-                        : "No roles match your search."}
+                        : "No roles match your filters."}
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filtered.map((role) => {
+                  pagination.items.map((role) => {
                     const canManage =
                       !role.isSystem && (canUpdate || canDelete);
                     return (
@@ -270,7 +406,7 @@ export function RolesManager({
                           </span>
                         </TableCell>
                         <TableCell className="hidden text-sm text-muted-foreground lg:table-cell">
-                          {formatDate(role.createdAt)}
+                          {formatTableDate(role.createdAt)}
                         </TableCell>
                         {canUpdate || canDelete ? (
                           <TableCell className="pr-4 text-right">
@@ -323,6 +459,20 @@ export function RolesManager({
                 )}
               </TableBody>
             </Table>
+            {pagination.totalItems > 0 ? (
+              <TablePagination
+                page={pagination.page}
+                totalPages={pagination.totalPages}
+                pageSize={pagination.pageSize}
+                totalItems={pagination.totalItems}
+                startIndex={pagination.startIndex}
+                endIndex={pagination.endIndex}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+                itemLabel={`role${pagination.totalItems === 1 ? "" : "s"}`}
+              />
+            ) : null}
+            </>
           )}
         </CardContent>
       </Card>

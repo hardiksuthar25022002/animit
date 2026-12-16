@@ -14,6 +14,7 @@ import (
 	"animit/backend/internal/config"
 	"animit/backend/internal/database"
 	"animit/backend/internal/httpapi"
+	"animit/backend/internal/mail"
 	"animit/backend/internal/seed"
 	"animit/backend/internal/store"
 )
@@ -54,13 +55,25 @@ func main() {
 	users := store.NewUsers(db)
 	roles := store.NewRoles(db)
 	permissions := store.NewPermissions(db)
+	resetOTPs := store.NewPasswordReset(db)
 	if err := seed.EnsureAdmin(ctx, users, roles, cfg.AdminEmail, cfg.AdminName, cfg.AdminPassword, logger); err != nil {
 		logger.Error("seed admin user", "error", err)
 		os.Exit(1)
 	}
 
+	mailer, err := mail.New(cfg.SMTP, logger)
+	if err != nil {
+		logger.Error("configure smtp", "error", err)
+		os.Exit(1)
+	}
+	if mailer.Enabled() {
+		logger.Info("smtp email enabled", "host", cfg.SMTP.Host, "port", cfg.SMTP.Port, "tls", cfg.SMTP.TLS)
+	} else {
+		logger.Info("smtp email disabled", "hint", "set SMTP_HOST and SMTP_FROM to enable outbound email")
+	}
+
 	tokens := auth.NewTokens(cfg.JWTSecret)
-	router := httpapi.NewRouter(cfg, users, roles, permissions, tokens, db, logger)
+	router := httpapi.NewRouter(cfg, users, roles, permissions, tokens, resetOTPs, mailer, db, logger)
 	server := httpapi.Server(cfg.Addr, router)
 
 	go func() {

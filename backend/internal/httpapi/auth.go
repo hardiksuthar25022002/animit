@@ -14,6 +14,7 @@ import (
 
 	"animit/backend/internal/auth"
 	"animit/backend/internal/config"
+	"animit/backend/internal/mail"
 	"animit/backend/internal/store"
 )
 
@@ -24,14 +25,19 @@ const dummyPasswordHash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZd
 const rememberTTL = 30 * 24 * time.Hour
 
 type Handler struct {
-	cfg          config.Config
-	users        *store.Users
-	roles        *store.Roles
-	permissions  *store.Permissions
-	tokens       *auth.Tokens
-	db           *gorm.DB
-	logger       *slog.Logger
-	loginLimiter *loginLimiter
+	cfg               config.Config
+	users             *store.Users
+	roles             *store.Roles
+	permissions       *store.Permissions
+	tokens            *auth.Tokens
+	resetOTPs         *store.PasswordReset
+	mailer            *mail.Mailer
+	db                *gorm.DB
+	logger            *slog.Logger
+	loginLimiter      *loginLimiter
+	forgotLimiter     *loginLimiter
+	emailResetLimiter *loginLimiter
+	resetLimiter      *loginLimiter
 }
 
 func NewHandler(
@@ -40,18 +46,25 @@ func NewHandler(
 	roles *store.Roles,
 	permissions *store.Permissions,
 	tokens *auth.Tokens,
+	resetOTPs *store.PasswordReset,
+	mailer *mail.Mailer,
 	db *gorm.DB,
 	logger *slog.Logger,
 ) *Handler {
 	return &Handler{
-		cfg:          cfg,
-		users:        users,
-		roles:        roles,
-		permissions:  permissions,
-		tokens:       tokens,
-		db:           db,
-		logger:       logger,
-		loginLimiter: newLoginLimiter(10, time.Minute),
+		cfg:               cfg,
+		users:             users,
+		roles:             roles,
+		permissions:       permissions,
+		tokens:            tokens,
+		resetOTPs:         resetOTPs,
+		mailer:            mailer,
+		db:                db,
+		logger:            logger,
+		loginLimiter:      newLoginLimiter(10, time.Minute),
+		forgotLimiter:     newLoginLimiter(5, time.Minute),
+		emailResetLimiter: newLoginLimiter(3, 10*time.Minute),
+		resetLimiter:      newLoginLimiter(10, time.Minute),
 	}
 }
 
