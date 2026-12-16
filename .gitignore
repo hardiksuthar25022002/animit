@@ -1,0 +1,18 @@
+# dependencies
+node_modules/
+
+# builds
+.next/
+out/
+dist/
+build/
+backend/bin/
+
+# env
+.env
+.env.*
+!.env.example
+
+# misc
+.DS_Store
+*.log
